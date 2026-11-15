@@ -4,7 +4,7 @@ import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import styles from "./AdminDashboard.module.css";
 import { publishContentChange, useContentUpdates } from "@/lib/live-content";
 import type { SiteSettings } from "@/lib/site-settings";
-import { PageContentPanel } from "./PageContentPanel";
+import { SiteImagesPanel } from "./SiteImagesPanel";
 
 type ProjectStatus = "ongoing" | "completed";
 type InquiryStatus = "new" | "contacted" | "closed";
@@ -129,7 +129,7 @@ const tabs: Array<{ id: Tab; label: string }> = [
   { id: "team", label: "Team Members" },
   { id: "inquiries", label: "Inquiries" },
   { id: "maintenance", label: "Site Maintenance" },
-  { id: "content", label: "Page Content" },
+  { id: "content", label: "Website Images" },
 ];
 
 const defaultMenuSections = ["about", "projects", "ongoing", "careers", "gallery", "vlog", "team", "contact"];
@@ -736,7 +736,7 @@ export function AdminDashboard() {
           {activeTab === "menu" && data ? (
             <MenuControlsPanel data={data} />
           ) : null}
-          {activeTab === "content" && data ? <PageContentPanel /> : null}
+          {activeTab === "content" && data ? <SiteImagesPanel openCollection={setActiveTab} /> : null}
           {activeTab === "maintenance" && data ? (
             <MaintenancePanel settings={data.settings} onSaved={(settings) => {
               stateRequest.current += 1;

@@ -11,6 +11,12 @@ function sourceModule(file) {
 const { editPageContent } = sourceModule("src/lib/page-content.ts");
 const { validContentValue } = sourceModule("src/lib/content-validation.ts");
 const { maintenanceStyles } = sourceModule("src/lib/maintenance-styles.ts");
+const { siteImages } = sourceModule("src/lib/site-images.ts");
+const imageFields = editPageContent('<h1>Text</h1><img src="images/service-1.jpg"><img src="images/service-1.jpg"><img src="images/icon-phone.svg"><a href="contact.html">Contact</a>').fields;
+const catalog = siteImages("index", imageFields);
+assert.equal(catalog.length, 1, "only user-facing photos appear");
+assert.equal(catalog[0].keys.length, 2, "repeated photos share one control");
+assert.equal(catalog[0].label, "Services Photo");
 const maintenance = maintenanceStyles();
 assert.ok(maintenance.fields.length > 0);
 assert.equal(maintenanceStyles({ [maintenance.fields[0].id]: "#123abc" }).rules[0].value, "#123abc");

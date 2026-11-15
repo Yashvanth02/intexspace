@@ -7,5 +7,3 @@ export type ContentField = {
   value: string;
   section: string;
 };
-
-export const contentPages = ["index", "about", "projects", "ongoing", "careers", "gallery", "vlog", "team", "contact", "under-construction", "services", "service-single", "project-single", "faqs", "testimonials", "pricing", "blog", "blog-single", "team-single", "image-gallery", "video-gallery", "index-2", "index-3", "index-4", "404"];
