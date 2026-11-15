@@ -4,6 +4,10 @@ import { spawn } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import sharp from "sharp";
+import { load } from "cheerio";
+
+const validPng = await sharp({ create: { width: 2, height: 2, channels: 4, background: "#478f68" } }).png().toBuffer();
 
 const timestamp = "2026-10-03T00:00:00.000Z";
 const project = { id: "live-project", title: "Live Test Project", status: "completed", location: "Chennai", client: "Live Test", category: "airports", year: "2026", summary: "Initial scope", description: "Initial details", imageUrl: "/images/project-cruise-terminal.jpg", updatedAt: timestamp };
@@ -37,7 +41,8 @@ const fixture = createServer(async (request, response) => {
   const url = new URL(request.url, "http://localhost");
   const chunks = [];
   for await (const chunk of request) chunks.push(chunk);
-  const raw = Buffer.concat(chunks).toString();
+  const bytes = Buffer.concat(chunks);
+  const raw = bytes.toString();
   const body = raw && request.headers["content-type"]?.includes("application/json") ? JSON.parse(raw) : null;
   const json = (status, value) => { response.writeHead(status, { "Content-Type": "application/json" }); response.end(JSON.stringify(value)); };
   if (url.pathname === "/__test/reset") { reset(); return json(200, { ok: true }); }
@@ -52,6 +57,8 @@ const fixture = createServer(async (request, response) => {
     const objectPath = segments.join("/");
     if (request.method === "GET") {
       if (url.pathname.includes("/public/")) {
+        const stored = objects.get(url.pathname.split("/").slice(6).join("/"));
+        if (stored?.bytes) { response.writeHead(200, { "Content-Type": stored.mime }); response.end(stored.bytes); return; }
         response.writeHead(302, { Location: `${site}/images/team-1.jpg` }); response.end(); return;
       }
       return objects.has(objectPath) ? json(200, objects.get(objectPath)) : json(404, { statusCode: "404", error: "not_found", message: "Object not found" });
@@ -59,8 +66,10 @@ const fixture = createServer(async (request, response) => {
     if (request.method === "POST" || request.method === "PUT") {
       if (failWrites && objectPath.startsWith("settings/")) return json(503, { statusCode: "503", error: "unavailable", message: "Fixture write failure" });
       if (body) objects.set(objectPath, body);
+      else objects.set(objectPath, { bytes, mime: request.headers["content-type"] });
       return json(200, { Key: `Gallery/${objectPath}`, Id: "fixture-object" });
     }
+    if (request.method === "DELETE" && body?.prefixes) body.prefixes.forEach((key) => objects.delete(key));
     return json(200, []);
   }
   if (url.pathname.startsWith("/rest/v1/")) {
@@ -170,6 +179,68 @@ try {
   assert.equal(initial.settings.maintenanceEnabled, false, "saved false overrides environment true");
   assert.equal((await request("/api/admin/settings", mutation("PUT", { maintenanceEnabled: true }))).status, 400);
   assert.equal((await request("/api/admin/settings", mutation("PUT", { maintenanceEnabled: "true", confirmed: true }))).status, 400);
+  assert.equal((await request("/api/admin/page-content?page=index", {}, false)).status, 401);
+  const contentFields = (await (await request("/api/admin/page-content?page=index")).json()).fields;
+  const heroField = contentFields.find((field) => field.kind === "background");
+  const textField = contentFields.find((field) => field.kind === "text" && field.value.toLowerCase().includes("turnkey design"));
+  const linkField = contentFields.find((field) => field.kind === "link" && field.original === "contact.html");
+  const cssField = contentFields.find((field) => field.kind === "background" && field.label.includes("our-services"));
+  assert.ok(heroField && textField, "homepage hero and text are editable");
+  assert.ok(linkField && cssField, "page links and CSS backgrounds are editable");
+  const contentSave = (id, value, reset = false, page = "index") => { const data = new FormData(); data.set("page", page); data.set("id", id); data.set("value", value); if (reset) data.set("reset", "true"); return { method: "PUT", body: data }; };
+  assert.equal((await request("/api/admin/page-content", contentSave(textField.id, "Fixture hero headline"))).status, 200);
+  assert.ok((await (await request("/")).text()).includes("Fixture hero headline"));
+  assert.equal((await request("/api/admin/page-content", contentSave(heroField.id, "/images/test-hero.jpg"))).status, 200);
+  assert.ok((await (await request("/")).text()).includes("/images/test-hero.jpg"));
+  assert.equal((await request("/api/admin/page-content", contentSave(heroField.id, "javascript:alert(1)"))).status, 400);
+  assert.equal((await request("/api/admin/page-content", contentSave(linkField.id, "javascript:alert(1)"))).status, 400);
+  assert.equal((await request("/api/admin/page-content", contentSave(linkField.id, "https://example.com/test"))).status, 200);
+  assert.ok((await (await request("/")).text()).includes("https://example.com/test"));
+  assert.equal((await request("/api/admin/page-content", contentSave(cssField.id, "/images/replacement.jpg"))).status, 200);
+  assert.ok((await (await request("/")).text()).includes("/images/replacement.jpg"));
+  const heroUpload = new FormData(); heroUpload.set("page", "index"); heroUpload.set("id", heroField.id);
+  heroUpload.set("image", new File([validPng], "hero.png", { type: "image/png" }));
+  const uploadedHero = await request("/api/admin/page-content", { method: "PUT", body: heroUpload });
+  assert.equal(uploadedHero.status, 200);
+  const uploadedHeroUrl = (await uploadedHero.json()).value;
+  const uploadedBytes = await fetch(uploadedHeroUrl);
+  assert.equal(uploadedBytes.headers.get("content-type"), "image/webp");
+  assert.equal((await sharp(Buffer.from(await uploadedBytes.arrayBuffer())).metadata()).width, 2);
+  const invalidUpload = new FormData(); invalidUpload.set("page", "index"); invalidUpload.set("id", heroField.id);
+  invalidUpload.set("image", new File(["not an image"], "bad.png", { type: "image/png" }));
+  assert.equal((await request("/api/admin/page-content", { method: "PUT", body: invalidUpload })).status, 400);
+  assert.ok((await (await request("/")).text()).includes("site-content/"), "uploaded image is rendered");
+  assert.equal((await request("/api/admin/page-content", contentSave(textField.id, "", true))).status, 200);
+  assert.equal((await request("/api/admin/page-content", contentSave(heroField.id, "", true))).status, 200);
+  assert.equal((await request("/api/admin/page-content", contentSave(linkField.id, "", true))).status, 200);
+  assert.equal((await request("/api/admin/page-content", contentSave(cssField.id, "", true))).status, 200);
+  const conflict = contentSave(textField.id, "Must not overwrite"); conflict.body.set("expected", "Stale text");
+  assert.equal((await request("/api/admin/page-content", conflict)).status, 409);
+  failWrites = true;
+  assert.equal((await request("/api/admin/page-content", contentSave(textField.id, "Must not persist"))).status, 500);
+  failWrites = false;
+  assert.ok(!(await (await request("/")).text()).includes("Must not persist"));
+  const projectFields = (await (await request("/api/admin/page-content?page=projects")).json()).fields;
+  const scopeFields = projectFields.filter((field) => field.kind === "text" && field.original === "Project Scope");
+  assert.equal(scopeFields.length, 1, "only one project dialog template is editable");
+  assert.equal((await request("/api/admin/page-content", contentSave(scopeFields[0].id, "Custom scope heading", false, "projects"))).status, 200);
+  const renderedProjects = load(await (await request("/projects.html")).text());
+  const dialogTemplate = load(renderedProjects("template#project-modal-template").html() || "", null, false);
+  assert.equal(dialogTemplate("h3").first().text(), "Custom scope heading");
+  const maintenanceFields = (await (await request("/api/admin/page-content?page=under-construction")).json()).fields;
+  const maintenanceHeading = maintenanceFields.find((field) => field.id === "maintenance:heading");
+  assert.ok(maintenanceHeading);
+  const maintenancePattern = maintenanceFields.find((field) => field.section === "Maintenance background layers");
+  assert.ok(maintenancePattern);
+  assert.equal((await request("/api/admin/page-content", contentSave(maintenancePattern.id, "#123abc", false, "under-construction"))).status, 200);
+  assert.ok((await (await request("/under-construction")).text()).includes("#123abc"));
+  assert.equal((await request("/api/admin/page-content", contentSave(maintenancePattern.id, "", true, "under-construction"))).status, 200);
+  assert.equal((await request("/api/admin/page-content", contentSave(maintenanceHeading.id, "Custom maintenance message", false, "under-construction"))).status, 200);
+  assert.ok((await (await request("/under-construction")).text()).includes("Custom maintenance message"));
+  assert.equal((await request("/api/admin/page-content", contentSave(maintenanceHeading.id, "", true, "under-construction"))).status, 200);
+  assert.equal((await request("/api/admin/page-content", contentSave("meta:title", "Custom SEO title"))).status, 200);
+  assert.ok((await (await request("/")).text()).includes("<title>Custom SEO title</title>"));
+  assert.equal((await request("/api/admin/page-content", contentSave("meta:title", "", true))).status, 200);
   const publicStream = await watch("public");
   const adminStream = await watch("admin");
   const publicRevision = publicStream.events.at(-1).revision;
@@ -185,6 +256,11 @@ try {
   assert.equal((await state()).projects.find((row) => row.id === "live-project").summary, "Updated scope");
   assert.equal((await request("/api/admin/gallery/live-gallery", mutation("PUT", { title: "Updated gallery", alt: "Updated image", category: "Gallery" }))).status, 200);
   assert.ok((await (await request("/gallery.html")).text()).includes('alt="Updated image"'));
+  const replacement = new FormData(); replacement.set("title", "Replaced gallery"); replacement.set("alt", "Replacement image"); replacement.set("category", "Gallery"); replacement.set("image", new File([validPng], "replacement.png", { type: "image/png" }));
+  const replaced = await request("/api/admin/gallery/live-gallery", { method: "PUT", body: replacement });
+  assert.equal(replaced.status, 200);
+  assert.notEqual((await replaced.json()).gallery.find((item) => item.id === "live-gallery").imageUrl, gallery.imageUrl);
+  assert.ok((await (await request("/gallery.html")).text()).includes('alt="Replacement image"'));
   const form = new FormData();
   form.set("title", "Updated vlog"); form.set("details", "Updated video details"); form.set("youtubeUrl", vlog.youtubeUrl);
   assert.equal((await request("/api/admin/vlogs/live-vlog", { method: "PUT", body: form })).status, 200);
@@ -195,7 +271,7 @@ try {
   assert.equal(createdData.projects.length, 3, "SQL insert and shared store must not duplicate a new project");
   const createdId = createdData.projects.find((row) => row.title === "Created project").id;
   assert.equal((await request(`/api/admin/projects/${createdId}`, { method: "DELETE" })).status, 200);
-  const imageFile = () => new File([Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jY1sAAAAASUVORK5CYII=", "base64")], "fixture.png", { type: "image/png" });
+  const imageFile = () => new File([validPng], "fixture.png", { type: "image/png" });
   const upload = new FormData(); upload.set("images", imageFile());
   const galleryUpload = await request("/api/admin/gallery", { method: "POST", body: upload });
   assert.equal(galleryUpload.status, 200);
@@ -213,8 +289,9 @@ try {
   assert.equal(careerResponse.status, 200);
   const careerId = (await careerResponse.json()).careers.find((row) => row.title === "Live hiring role").id;
   assert.ok((await (await request("/careers.html")).text()).includes("Live hiring role"));
-  assert.equal((await request(`/api/admin/careers/${careerId}`, mutation("PUT", { title: "Edited hiring role", description: "Edited role" }))).status, 200);
+  assert.equal((await request(`/api/admin/careers/${careerId}`, mutation("PUT", { title: "Edited hiring role", description: "Edited role", applicationUrl: "https://example.com/apply" }))).status, 200);
   assert.ok((await (await request("/careers.html")).text()).includes("Edited hiring role"));
+  assert.ok((await (await request("/careers.html")).text()).includes('href="https://example.com/apply"'));
   assert.equal((await request(`/api/admin/careers/${careerId}`, { method: "DELETE" })).status, 200);
   assert.ok(!(await (await request("/careers.html")).text()).includes("Edited hiring role"));
   await Promise.all(["Concurrent A", "Concurrent B"].map((title) => request("/api/admin/careers", mutation("POST", { title, isOpen: true }))));

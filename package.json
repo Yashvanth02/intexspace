@@ -7,14 +7,17 @@
     "dev:admin": "next dev -p 3000",
     "build": "next build",
     "start": "next start",
-    "test": "node tests/admin-live.integration.mjs"
+    "test": "node tests/page-content.unit.cjs && node tests/admin-live.integration.mjs",
+    "test:production": "node tests/page-content.unit.cjs && node tests/admin-live.integration.mjs --production"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.110.7",
     "cheerio": "^1.2.0",
     "next": "^15.5.27",
+    "postcss": "^8.5.28",
     "react": "^19.0.0",
-    "react-dom": "^19.0.0"
+    "react-dom": "^19.0.0",
+    "sharp": "^0.35.5"
   },
   "devDependencies": {
     "@types/node": "^22.15.29",

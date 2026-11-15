@@ -4,10 +4,11 @@ import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import styles from "./AdminDashboard.module.css";
 import { publishContentChange, useContentUpdates } from "@/lib/live-content";
 import type { SiteSettings } from "@/lib/site-settings";
+import { PageContentPanel } from "./PageContentPanel";
 
 type ProjectStatus = "ongoing" | "completed";
 type InquiryStatus = "new" | "contacted" | "closed";
-type Tab = "projects" | "gallery" | "vlogs" | "careers" | "team" | "inquiries" | "menu" | "maintenance";
+type Tab = "projects" | "gallery" | "vlogs" | "careers" | "team" | "inquiries" | "menu" | "maintenance" | "content";
 
 type Project = {
   id: string;
@@ -31,6 +32,7 @@ type CareerOpening = {
   experience: string;
   qualification: string;
   description: string;
+  applicationUrl?: string;
   isOpen: boolean;
   updatedAt: string;
 };
@@ -104,6 +106,7 @@ const emptyCareer: Omit<CareerOpening, "id" | "updatedAt"> = {
   experience: "",
   qualification: "",
   description: "",
+  applicationUrl: "",
   isOpen: true,
 };
 
@@ -126,6 +129,7 @@ const tabs: Array<{ id: Tab; label: string }> = [
   { id: "team", label: "Team Members" },
   { id: "inquiries", label: "Inquiries" },
   { id: "maintenance", label: "Site Maintenance" },
+  { id: "content", label: "Page Content" },
 ];
 
 const defaultMenuSections = ["about", "projects", "ongoing", "careers", "gallery", "vlog", "team", "contact"];
@@ -189,6 +193,12 @@ export function AdminDashboard() {
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [notice, setNotice] = useState("");
+  function handled<Args extends unknown[]>(action: (...args: Args) => Promise<void>) {
+    return async (...args: Args) => {
+      try { await action(...args); }
+      catch (error) { setNotice(error instanceof Error ? error.message : "Unable to save. Please try again."); }
+    };
+  }
   const [searchTerm, setSearchTerm] = useState("");
   const [projectForm, setProjectForm] = useState(emptyProject);
   const [editingProjectId, setEditingProjectId] = useState<string | null>(null);
@@ -209,6 +219,7 @@ export function AdminDashboard() {
       team: data?.team?.length ?? 0,
       inquiries: data?.inquiries.filter((inquiry) => inquiry.status === "new").length ?? 0,
       maintenance: data?.settings?.maintenanceEnabled ? "On" : "Off",
+      content: "Edit",
     }),
     [data],
   );
@@ -503,6 +514,16 @@ export function AdminDashboard() {
     }
   }
 
+  async function saveGalleryImage(image: GalleryImage, file?: File | null) {
+    const form = new FormData(); form.set("title", image.title); form.set("alt", image.alt); form.set("category", image.category); form.set("imageUrl", image.imageUrl);
+    if (file) form.set("image", file);
+    const response = await fetch(`/api/admin/gallery/${encodeURIComponent(image.id)}`, {
+      method: "PUT", body: form,
+    });
+    await applyResponse(response);
+    setNotice("Gallery details updated.");
+  }
+
   async function saveVlog(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setNotice("");
@@ -684,20 +705,21 @@ export function AdminDashboard() {
             <ProjectsPanel
               data={filteredProjects}
               gallery={data.gallery}
-              deleteProject={deleteProject}
+              deleteProject={handled(deleteProject)}
               editingId={editingProjectId}
               form={projectForm}
-              saveProject={saveProject}
+              saveProject={handled(saveProject)}
               setEditingId={setEditingProjectId}
               setForm={setProjectForm}
-              updateProjectStatus={updateProjectStatus}
+              updateProjectStatus={handled(updateProjectStatus)}
             />
           ) : null}
           {activeTab === "gallery" && data ? (
             <GalleryPanel
               data={filteredGallery}
               deleteImage={deleteGalleryImage}
-              uploadGallery={uploadGallery}
+              saveImage={saveGalleryImage}
+              uploadGallery={handled(uploadGallery)}
             />
           ) : null}
           {activeTab === "vlogs" && data ? (
@@ -706,7 +728,7 @@ export function AdminDashboard() {
               editingId={editingVlogId}
               form={vlogForm}
               saveVlog={saveVlog}
-              deleteVlog={deleteVlog}
+              deleteVlog={handled(deleteVlog)}
               setEditingId={setEditingVlogId}
               setForm={setVlogForm}
             />
@@ -714,6 +736,7 @@ export function AdminDashboard() {
           {activeTab === "menu" && data ? (
             <MenuControlsPanel data={data} />
           ) : null}
+          {activeTab === "content" && data ? <PageContentPanel /> : null}
           {activeTab === "maintenance" && data ? (
             <MaintenancePanel settings={data.settings} onSaved={(settings) => {
               stateRequest.current += 1;
@@ -724,10 +747,10 @@ export function AdminDashboard() {
           {activeTab === "careers" && data ? (
             <CareersPanel
               data={data.careers}
-              deleteCareer={deleteCareer}
+              deleteCareer={handled(deleteCareer)}
               editingId={editingCareerId}
               form={careerForm}
-              saveCareer={saveCareer}
+              saveCareer={handled(saveCareer)}
               setEditingId={setEditingCareerId}
               setForm={setCareerForm}
             />
@@ -735,16 +758,16 @@ export function AdminDashboard() {
           {activeTab === "team" && data ? (
             <TeamMembersPanel
               data={data.team || []}
-              deleteTeamMember={deleteTeamMember}
+              deleteTeamMember={handled(deleteTeamMember)}
               editingId={editingTeamId}
               form={teamForm}
-              saveTeamMember={saveTeamMember}
+              saveTeamMember={handled(saveTeamMember)}
               setEditingId={setEditingTeamId}
               setForm={setTeamForm}
             />
           ) : null}
           {activeTab === "inquiries" && data ? (
-            <InquiriesPanel data={data.inquiries} deleteInquiry={deleteInquiry} updateStatus={updateInquiryStatus} />
+            <InquiriesPanel data={data.inquiries} deleteInquiry={handled(deleteInquiry)} updateStatus={handled(updateInquiryStatus)} />
           ) : null}
         </section>
       </div>
@@ -1266,13 +1289,19 @@ function ProjectsPanel({
 function GalleryPanel({
   data,
   deleteImage,
+  saveImage,
   uploadGallery,
 }: {
   data: GalleryImage[];
   deleteImage: (id: string) => Promise<void>;
+  saveImage: (image: GalleryImage, file?: File | null) => Promise<void>;
   uploadGallery: (event: FormEvent<HTMLFormElement>) => Promise<void>;
 }) {
   const [imagePendingDeletion, setImagePendingDeletion] = useState<GalleryImage | null>(null);
+  const [editingImage, setEditingImage] = useState<GalleryImage | null>(null);
+  const [editError, setEditError] = useState("");
+  const [editFile, setEditFile] = useState<File | null>(null);
+  const [editSaving, setEditSaving] = useState(false);
 
   return (
     <>
@@ -1298,6 +1327,23 @@ function GalleryPanel({
       </form>
     </section>
 
+    {editingImage ? <section className={styles.panel}>
+      <div className={styles.panelTitle}><div><span>Edit</span><h2>Image Details</h2></div></div>
+      <form className={styles.form} onSubmit={async (event) => {
+        event.preventDefault(); setEditError(""); setEditSaving(true);
+        try { await saveImage(editingImage, editFile); setEditingImage(null); setEditFile(null); } catch (error) { setEditError((error as Error).message); }
+        finally { setEditSaving(false); }
+      }}>
+        <label className={styles.field}>Title<input value={editingImage.title} onChange={(event) => setEditingImage({ ...editingImage, title: event.target.value })} /></label>
+        <label className={styles.field}>Alt text<input value={editingImage.alt} onChange={(event) => setEditingImage({ ...editingImage, alt: event.target.value })} /></label>
+        <label className={styles.field}>Category<input value={editingImage.category} onChange={(event) => setEditingImage({ ...editingImage, category: event.target.value })} /></label>
+        <label className={styles.field}>Image URL<input value={editingImage.imageUrl} onChange={(event) => setEditingImage({ ...editingImage, imageUrl: event.target.value })} /></label>
+        <label className={styles.field}>Replace image<input key={editingImage.id} type="file" accept="image/*" onChange={(event) => setEditFile(event.target.files?.[0] ?? null)} /></label>
+        {editError && <p role="alert">{editError}</p>}
+        <div className={styles.rowActions}><button disabled={editSaving} className={styles.button} type="submit">Save Details</button><button disabled={editSaving} className={styles.button} type="button" onClick={() => { setEditingImage(null); setEditFile(null); }}>Cancel</button></div>
+      </form>
+    </section> : null}
+
     <section className={styles.panel}>
       <div className={styles.galleryGrid}>
         {data.map((image) => {
@@ -1306,6 +1352,7 @@ function GalleryPanel({
               <img alt={image.alt} src={image.imageUrl} />
               <div>
                 <div className={styles.rowActions}>
+                  <button className={styles.button} onClick={() => { setEditingImage(image); setEditFile(null); setEditError(""); }} type="button">Edit</button>
                   <button className={styles.dangerButton} onClick={() => setImagePendingDeletion(image)} type="button">
                     Delete
                   </button>
@@ -1549,6 +1596,7 @@ function CareersPanel({
                 <option value="false">Closed</option>
               </select>
             </label>
+            <label className={styles.field}>Application URL<input value={form.applicationUrl || ""} onChange={(event) => setForm({ ...form, applicationUrl: event.target.value })} /></label>
           </div>
           <button className={styles.button} type="submit">
             {editingId ? "Update Opening" : "Add Opening"}
@@ -1587,6 +1635,7 @@ function CareersPanel({
                       experience: career.experience,
                       qualification: career.qualification,
                       description: career.description,
+                      applicationUrl: career.applicationUrl || "",
                       isOpen: career.isOpen,
                     });
                   }}

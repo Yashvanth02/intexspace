@@ -2,6 +2,9 @@ import { NextResponse } from "next/server";
 import { isAdminAuthenticated } from "@/lib/admin-auth";
 import { updateAdminData } from "@/lib/admin-store";
 import { createSupabaseAdmin, getSupabaseStorageBucket } from "@/lib/supabase-server";
+import { prepareContentImage, uploadImageToStorage } from "@/lib/image-upload";
+import { readContentData } from "@/lib/content-store";
+import { validContentValue } from "@/lib/content-validation";
 
 
 type RouteParams = {
@@ -53,15 +56,29 @@ export async function PUT(request: Request, { params }: RouteParams) {
   }
 
   const { id } = await params;
-  const body = await request.json();
-  const title = String(body.title || "").trim();
-  const category = String(body.category || "Completed Projects").trim();
-  const alt = String(body.alt || title || "").trim();
+  const existing = (await readContentData()).gallery.find((item) => item.id === id);
+  if (!existing) return NextResponse.json({ message: "Image not found." }, { status: 404 });
+  const multipart = request.headers.get("content-type")?.includes("multipart/form-data");
+  const form = multipart ? await request.formData() : null;
+  const body = form ? Object.fromEntries(form.entries()) : await request.json();
+  const title = String(body.title ?? existing.title).trim();
+  const category = String(body.category ?? existing.category).trim();
+  const alt = String(body.alt ?? existing.alt).trim();
 
   const supabaseAdmin = createSupabaseAdmin();
+  let imageUrl = String(body.imageUrl ?? existing.imageUrl);
+  let storagePath: string | undefined;
+  const file = form?.get("image");
+  if (file instanceof File && file.size) {
+    let prepared: File;
+    try { prepared = await prepareContentImage(file); } catch (error) { return NextResponse.json({ message: (error as Error).message }, { status: 400 }); }
+    try { const upload = await uploadImageToStorage(prepared, "gallery", title, true); imageUrl = upload.imageUrl; storagePath = upload.storagePath; }
+    catch (error) { return NextResponse.json({ message: (error as Error).message }, { status: 500 }); }
+  }
+  if (!validContentValue("image", imageUrl)) return NextResponse.json({ message: "Enter a valid image URL." }, { status: 400 });
   const { error: updateError } = await supabaseAdmin
     .from("gallery")
-    .update({ title, category, alt })
+    .update({ title, category, alt, image_url: imageUrl, ...(storagePath ? { storage_path: storagePath } : {}) })
     .eq("id", id);
 
   if (updateError) {
@@ -71,7 +88,7 @@ export async function PUT(request: Request, { params }: RouteParams) {
   const adminData = await updateAdminData((current) => ({
     ...current,
     gallery: current.gallery.map((galleryItem) =>
-      galleryItem.id === id ? { ...galleryItem, title, category, alt } : galleryItem,
+      galleryItem.id === id ? { ...galleryItem, title, category, alt, imageUrl, ...(storagePath ? { storagePath } : {}) } : galleryItem,
     ),
   }));
 

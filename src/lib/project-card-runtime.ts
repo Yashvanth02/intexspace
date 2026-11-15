@@ -1,4 +1,6 @@
-const legacyImages = [
+import { runtimeText } from "./runtime-content";
+
+const defaultLegacyImages = [
   "images/project-workplace-fabric.jpg",
   "images/project-nbcc-vizag.jpg",
   "images/project-venkateshwara.jpg",
@@ -10,6 +12,7 @@ const legacyImages = [
 
 // Template inline scripts run on the first document, not on React refreshes.
 export function initializeProjectCards() {
+  const legacyImages = defaultLegacyImages.map((value, index) => runtimeText(`carouselImage${index + 1}`, value));
   document.querySelectorAll<HTMLElement>(".project-item").forEach((card) => {
     const titleLink = card.querySelector<HTMLAnchorElement>(".project-item-content h2 a");
     const imageLink = card.querySelector<HTMLAnchorElement>(".project-item-image a");
@@ -62,7 +65,7 @@ export function initializeProjectCards() {
     imageLink.replaceChildren(...(images.length > 1 ? [media] : Array.from(media.children)));
     const chip = document.createElement("span");
     chip.className = "project-view-chip";
-    chip.textContent = "View details";
+    chip.textContent = runtimeText("viewDetails");
     imageLink.appendChild(chip);
   });
 }

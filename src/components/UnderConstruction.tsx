@@ -2,6 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import styles from "./UnderConstruction.module.css";
+import { maintenanceDefaults } from "@/lib/maintenance-content";
+import type { MaintenanceStyle } from "@/lib/maintenance-styles";
 
 /**
  * An office fit-out plan drawn in real drafting vocabulary: wall runs broken at
@@ -100,7 +102,14 @@ const BANDS: { paths: string[]; className: string; start: number; step: number }
   { paths: NORTH, className: styles.thin, start: 1.75, step: 0.05 },
 ];
 
-export function UnderConstruction() {
+export function UnderConstruction({ content = maintenanceDefaults, backgrounds = [] }: { content?: Record<string, string>; backgrounds?: MaintenanceStyle[] }) {
+  const projects = [1, 2, 3, 4].map((index) => ({ src: content[`photo${index}`], label: content[`caption${index}`] }));
+  const backgroundCss = backgrounds.map((rule) => {
+    const selector = rule.selector.replace(/\.([a-zA-Z_][\w-]*)/g, (_match, key: string) => `.${styles[key] || key}`);
+    let css = `${selector}{${rule.property}:${rule.value} !important}`;
+    for (const condition of [...rule.conditions].reverse()) css = `@${condition.name} ${condition.params}{${css}}`;
+    return css;
+  }).join("\n");
   const rootRef = useRef<HTMLDivElement>(null);
   const readoutXRef = useRef<HTMLSpanElement>(null);
   const readoutYRef = useRef<HTMLSpanElement>(null);
@@ -187,17 +196,18 @@ export function UnderConstruction() {
   useEffect(() => {
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     const id = window.setInterval(() => {
-      setProject((n) => (n + 1) % PROJECTS.length);
+      setProject((n) => (n + 1) % 4);
     }, 8000);
     return () => window.clearInterval(id);
   }, []);
 
   return (
-    <div className={styles.root} ref={rootRef}>
+    <div className={styles.root} ref={rootRef} style={{ background: content.background }}>
+      {backgroundCss && <style dangerouslySetInnerHTML={{ __html: backgroundCss }} />}
       <div className={styles.reveal} aria-hidden="true">
-        {PROJECTS.map((item, index) => (
+        {projects.map((item, index) => (
           <div
-            key={item.src}
+            key={index}
             className={`${styles.photo} ${index === project ? styles.photoOn : ""}`}
             style={{ backgroundImage: `url(${item.src})` }}
           />
@@ -282,10 +292,10 @@ export function UnderConstruction() {
 
       {/* Drawings get stamped. This one says what the site is doing. */}
       <p className={styles.stamp}>
-        <span className={styles.stampLine}>Under</span>
-        <span className={styles.stampLine}>Construction</span>
+        <span className={styles.stampLine}>{content.stampTop}</span>
+        <span className={styles.stampLine}>{content.stampBottom}</span>
         <span className={styles.stampRule} aria-hidden="true" />
-        <span className={styles.stampSub}>Site relaunching soon</span>
+        <span className={styles.stampSub}>{content.stampNote}</span>
       </p>
 
       <div className={styles.hud} aria-hidden="true">
@@ -295,13 +305,13 @@ export function UnderConstruction() {
         <span className={styles.hudRow}>
           Y <span ref={readoutYRef}>0000</span>
         </span>
-        <span className={styles.hudProject}>{PROJECTS[project].label}</span>
+        <span className={styles.hudProject}>{projects[project].label}</span>
       </div>
 
       <div className={styles.foot}>
         <main className={styles.copy}>
           <h1 className={styles.wordmark}>
-            {"INTEXSPACE".split("").map((letter, index) => (
+            {content.brand.split("").map((letter, index) => (
               <span
                 key={`${letter}-${index}`}
                 className={styles.letter}
@@ -311,39 +321,35 @@ export function UnderConstruction() {
               </span>
             ))}
           </h1>
-          <p className={styles.lede}>We&rsquo;re redrawing our space. Back shortly.</p>
+          <p className={styles.lede}>{content.heading}</p>
         </main>
 
         <aside className={styles.titleBlock}>
           <div className={styles.tbRow}>
-            <span className={styles.tbKey}>Client</span>
-            <span className={styles.tbValue}>Intexspace Solutions Pvt Ltd</span>
+            <span className={styles.tbKey}>{content.clientLabel}</span>
+            <span className={styles.tbValue}>{content.client}</span>
           </div>
           <div className={styles.tbRow}>
-            <span className={styles.tbKey}>Scope</span>
+            <span className={styles.tbKey}>{content.scopeLabel}</span>
             <span className={styles.tbValue}>
-              Design &middot; Interiors &middot; MEP &middot; Delivery
+              {content.scope}
             </span>
           </div>
           <div className={styles.tbRow}>
-            <span className={styles.tbKey}>Studio</span>
+            <span className={styles.tbKey}>{content.studioLabel}</span>
+            <span className={styles.tbValue} style={{ whiteSpace: "pre-line" }}>{content.address}</span>
+          </div>
+          <div className={styles.tbRow}>
+            <span className={styles.tbKey}>{content.callLabel}</span>
             <span className={styles.tbValue}>
-              #888 Munusamy Salai, K.K. Nagar West
-              <br />
-              Chennai 600078
+              <a href={content.phoneLink}>{content.phone}</a>
+              <a href={content.mobileLink}>{content.mobile}</a>
             </span>
           </div>
           <div className={styles.tbRow}>
-            <span className={styles.tbKey}>Call</span>
+            <span className={styles.tbKey}>{content.emailLabel}</span>
             <span className={styles.tbValue}>
-              <a href="tel:+914442800562">044 4280 0562</a>
-              <a href="tel:+919360126623">93601 26623</a>
-            </span>
-          </div>
-          <div className={styles.tbRow}>
-            <span className={styles.tbKey}>Email</span>
-            <span className={styles.tbValue}>
-              <a href="mailto:admin@intexspace.com">admin@intexspace.com</a>
+              <a href={content.emailLink}>{content.email}</a>
             </span>
           </div>
         </aside>

@@ -2,24 +2,10 @@ import { NextResponse } from "next/server";
 import { isAdminAuthenticated } from "@/lib/admin-auth";
 import { createSupabaseAdmin, getSupabaseStorageBucket } from "@/lib/supabase-server";
 import { makeId, nowIso, updateAdminData, type TeamMember } from "@/lib/admin-store";
+import { prepareContentImage } from "@/lib/image-upload";
 
 const allowedTypes = new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]);
 
-function extensionFor(file: File) {
-  const extension = file.name.toLowerCase().split(".").pop();
-
-  if (extension && ["jpg", "jpeg", "png", "webp", "gif"].includes(extension)) {
-    return `.${extension}`;
-  }
-
-  return file.type === "image/png"
-    ? ".png"
-    : file.type === "image/webp"
-      ? ".webp"
-      : file.type === "image/gif"
-        ? ".gif"
-        : ".jpg";
-}
 
 function teamMemberFromBody(body: Partial<TeamMember>, photoUrl: string, storagePath: string): TeamMember {
   const name = String(body.name || "").trim();
@@ -71,14 +57,16 @@ export async function POST(request: Request) {
   }
 
   const id = makeId("team", name);
-  const extension = extensionFor(file);
+  let prepared: File;
+  try { prepared = await prepareContentImage(file); } catch (error) { return NextResponse.json({ message: (error as Error).message }, { status: 400 }); }
+  const extension = ".webp";
   const fileName = `${id}${extension}`;
   const storagePath = `team/${fileName}`;
-  const fileBuffer = Buffer.from(await file.arrayBuffer());
+  const fileBuffer = Buffer.from(await prepared.arrayBuffer());
   const supabaseAdmin = createSupabaseAdmin();
   const bucket = getSupabaseStorageBucket();
 
-  const { error: uploadError } = await supabaseAdmin.storage.from(bucket).upload(storagePath, fileBuffer, { contentType: file.type });
+  const { error: uploadError } = await supabaseAdmin.storage.from(bucket).upload(storagePath, fileBuffer, { contentType: prepared.type });
 
   if (uploadError) {
     return NextResponse.json({ message: uploadError.message || "Failed to upload photo." }, { status: 500 });

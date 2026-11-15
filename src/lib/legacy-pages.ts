@@ -3,6 +3,8 @@ import { load } from "cheerio";
 
 import type { AdminData } from "./admin-store";
 import { readSiteSnapshot, publicContentRevision } from "./content-store";
+import { editPageContent } from "./page-content";
+import { projectDetails, projectModalMarkup, runtimeDefaults } from "./runtime-content";
 
 export type LegacyPage = {
   title: string;
@@ -133,7 +135,7 @@ export const legacySlugs = [
     "vlog"
   ];
 
-export async function getLegacyPage(slug: string): Promise<LegacyPage | undefined> {
+export async function getLegacyPage(slug: string, originalContent = false): Promise<LegacyPage | undefined> {
   const htmlSlug = `${slug}.html`;
   const loader = legacyPageLoaders[slug] ?? legacyPageLoaders[htmlSlug];
   if (!loader) {
@@ -144,7 +146,7 @@ export async function getLegacyPage(slug: string): Promise<LegacyPage | undefine
   const page = module.default;
   const { data } = await readSiteSnapshot();
   const normalizedSlug = slug.replace(/\.html$/, "");
-  if (data.menu?.[normalizedSlug] === false) return undefined;
+  if (!originalContent && data.menu?.[normalizedSlug] === false) return undefined;
 
   // Inject admin-managed sections first
   let body = injectAdminContent(page.body, normalizedSlug, data);
@@ -381,8 +383,23 @@ export async function getLegacyPage(slug: string): Promise<LegacyPage | undefine
     }
   }
 
+  if (body.includes('id="projectDetailsModal"')) {
+    const $ = load(body, null, false);
+    $("#projectDetailsModal").remove();
+    body = $.html();
+  }
+  body = body.replace(/<img\s+src="images\/logo\.svg"\s+alt="([^"]*)">/g, (_match, alt) => `<span class="brand-symbol" aria-hidden="true"><img src="/images/intex-symbol.png" alt=""></span><img src="images/logo.svg" alt="${alt}">`);
+  const runtime = { ...runtimeDefaults };
+  for (const [title, details] of Object.entries(projectDetails)) {
+    if (!body.includes(escapeHtml(title))) continue;
+    for (const [name, value] of Object.entries(details)) runtime[`project:${title}:${name}`] = value || "";
+  }
+  body += `<template id="project-modal-template">${projectModalMarkup}</template><template id="runtime-copy">${Object.entries(runtime).map(([key, value]) => `<span data-runtime-key="${escapeHtml(key)}">${key === "projectImage" || key.startsWith("carouselImage") ? `<img src="${escapeHtml(value)}" alt="${escapeHtml(key)}">` : escapeHtml(value)}</span>`).join("")}</template>`;
+  if (!originalContent) body = editPageContent(body, data.pageContent?.[normalizedSlug] ?? {}).html;
   return {
     ...page,
+    title: !originalContent ? data.pageContent?.[normalizedSlug]?.["meta:title"] ?? page.title : page.title,
+    description: !originalContent ? data.pageContent?.[normalizedSlug]?.["meta:description"] ?? page.description : page.description,
     body,
     revision: publicContentRevision(data),
   };
@@ -710,7 +727,7 @@ function replaceCareerBoard(body: string, careers: AdminData["careers"]) {
     const roleId = `career-role-${career.id}`;
     const active = index === 0;
     const action = career.isOpen
-      ? `<a class="btn-default" href="mailto:admin@intexspace.com?subject=Application%20-%20${encodeURIComponent(career.title)}">Apply Now</a>`
+      ? `<a class="btn-default" href="${escapeHtml(career.applicationUrl || `mailto:admin@intexspace.com?subject=Application%20-%20${encodeURIComponent(career.title)}`)}">Apply Now</a>`
       : '<span class="btn-default career-apply-disabled" aria-disabled="true">Applications Closed</span>';
     return {
       // Keep the template's icon and arrow elements: custom.css uses these

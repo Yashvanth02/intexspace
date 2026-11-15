@@ -714,3 +714,19 @@
     margin-left: 0;
   }
 }
+.contentToolbar { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 16px; margin: 20px 0; }
+.contentList { display: grid; gap: 12px; }
+.contentField { border: 1px solid #ddd8cf; border-radius: 6px; padding: 14px 16px; background: #fff; }
+.contentField summary { cursor: pointer; display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; }
+.contentField summary strong { color: #242820; }
+.contentField summary span { color: #6f6659; font-size: 12px; text-transform: capitalize; }
+.contentField summary small { color: #6f6659; overflow-wrap: anywhere; }
+.contentField[open] > :not(summary) { margin-top: 12px; }
+.contentPreview { width: min(300px, 100%); max-height: 160px; object-fit: contain; object-position: left; }
+.contentActions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.contentCount { font-size: 13px; color: #655f56; margin: 0 0 16px; }
+.contentField { min-width: 0; }
+.contentField summary { display: grid; grid-template-columns: minmax(160px, 1fr) minmax(120px, .6fr); }
+.contentField summary small { grid-column: 1 / -1; }
+.contentField textarea, .contentField input { width: 100%; min-width: 0; }
+@media (max-width: 640px) { .contentField summary { grid-template-columns: minmax(0, 1fr); } }

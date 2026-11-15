@@ -1,25 +1,11 @@
 import { NextResponse } from "next/server";
 import { isAdminAuthenticated } from "@/lib/admin-auth";
-import { makeId, nowIso, updateAdminData } from "@/lib/admin-store";
-import { createSupabaseAdmin, getSupabaseStorageBucket } from "@/lib/supabase-server";
+import { nowIso, updateAdminData } from "@/lib/admin-store";
+import { createSupabaseAdmin } from "@/lib/supabase-server";
+import { uploadImageToStorage, prepareContentImage } from "@/lib/image-upload";
 
-const allowedTypes = new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]);
+const allowedTypes = new Set(["image/jpeg", "image/png", "image/webp", "image/gif", "image/avif", "image/svg+xml"]);
 
-function extensionFor(file: File) {
-  const extension = file.name.toLowerCase().split(".").pop();
-
-  if (extension && ["jpg", "jpeg", "png", "webp", "gif"].includes(extension)) {
-    return `.${extension}`;
-  }
-
-  return file.type === "image/png"
-    ? ".png"
-    : file.type === "image/webp"
-      ? ".webp"
-      : file.type === "image/gif"
-        ? ".gif"
-        : ".jpg";
-}
 
 export async function POST(request: Request) {
   if (!(await isAdminAuthenticated())) {
@@ -42,22 +28,11 @@ export async function POST(request: Request) {
   }
 
   const supabaseAdmin = createSupabaseAdmin();
-  const bucket = getSupabaseStorageBucket();
-  const galleryItems = await Promise.all(uploads.map(async (file) => {
-    const id = makeId("gallery", file.name);
-    const storagePath = `gallery/${id}${extensionFor(file)}`;
-    const { error: uploadError } = await supabaseAdmin.storage
-      .from(bucket)
-      .upload(storagePath, Buffer.from(await file.arrayBuffer()), { contentType: file.type });
-
-    if (uploadError) {
-      throw new Error(uploadError.message || `Image upload failed. Ensure Supabase bucket "${bucket}" exists and is accessible.`);
-    }
-
-    const imageUrl = supabaseAdmin.storage.from(bucket).getPublicUrl(storagePath).data.publicUrl;
-    if (!imageUrl) {
-      throw new Error("Failed to build public image URL.");
-    }
+  let preparedFiles: File[];
+  try { preparedFiles = await Promise.all(uploads.map(prepareContentImage)); }
+  catch (error) { return NextResponse.json({ message: (error as Error).message }, { status: 400 }); }
+  const galleryItems = await Promise.all(uploads.map(async (file, index) => {
+    const { id, storagePath, imageUrl } = await uploadImageToStorage(preparedFiles[index], "gallery", file.name, true);
 
     return {
       id,

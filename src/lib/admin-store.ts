@@ -32,6 +32,7 @@ export type CareerOpening = {
   experience: string;
   qualification: string;
   description: string;
+  applicationUrl?: string;
   isOpen: boolean;
   updatedAt: string;
 };
@@ -88,6 +89,7 @@ export type AdminData = {
   // menu visibility map: slug -> enabled (true/false)
   menu?: Record<string, boolean>;
   tableRecordIds?: { projects: string[]; gallery: string[]; vlogs: string[] };
+  pageContent?: Record<string, Record<string, string>>;
 };
 
 const dataFile = process.env.ADMIN_DATA_FILE || path.join(process.cwd(), "data", "admin-data.json");

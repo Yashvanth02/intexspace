@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { revalidatePath } from "next/cache";
 import { isAdminAuthenticated } from "@/lib/admin-auth";
 import { nowIso, type CareerOpening, updateAdminData } from "@/lib/admin-store";
+import { validContentValue } from "@/lib/content-validation";
 
 type RouteParams = {
   params: Promise<{ id: string }>;
@@ -15,6 +16,7 @@ export async function PUT(request: Request, { params }: RouteParams) {
   try {
     const { id } = await params;
     const body = (await request.json()) as Partial<CareerOpening>;
+    if (body.applicationUrl && !validContentValue("link", body.applicationUrl)) throw new Error("Enter a valid application URL.");
     const data = await updateAdminData((current) => {
       const existing = current.careers.find((career) => career.id === id);
       if (!existing) throw new Error("Career opening not found.");
@@ -28,6 +30,7 @@ export async function PUT(request: Request, { params }: RouteParams) {
         experience: String(body.experience ?? existing.experience).trim(),
         qualification: String(body.qualification ?? existing.qualification).trim(),
         description: String(body.description ?? existing.description).trim(),
+        applicationUrl: String(body.applicationUrl ?? existing.applicationUrl ?? "").trim(),
         isOpen: typeof body.isOpen === "boolean" ? body.isOpen : existing.isOpen,
         updatedAt: nowIso(),
       };

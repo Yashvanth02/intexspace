@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { prepareContentImage } from "@/lib/image-upload";
 import { isAdminAuthenticated } from "@/lib/admin-auth";
 import { createSupabaseAdmin, getSupabaseStorageBucket } from "@/lib/supabase-server";
 import { readAdminData, updateAdminData, type TeamMember, nowIso } from "@/lib/admin-store";
@@ -9,21 +10,6 @@ type RouteParams = {
 
 const allowedTypes = new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]);
 
-function extensionFor(file: File) {
-  const extension = file.name.toLowerCase().split(".").pop();
-
-  if (extension && ["jpg", "jpeg", "png", "webp", "gif"].includes(extension)) {
-    return `.${extension}`;
-  }
-
-  return file.type === "image/png"
-    ? ".png"
-    : file.type === "image/webp"
-      ? ".webp"
-      : file.type === "image/gif"
-        ? ".gif"
-        : ".jpg";
-}
 
 export async function PUT(request: Request, { params }: RouteParams) {
   if (!(await isAdminAuthenticated())) {
@@ -65,13 +51,15 @@ export async function PUT(request: Request, { params }: RouteParams) {
       return NextResponse.json({ message: "Please upload a JPG, PNG, WEBP or GIF photo." }, { status: 400 });
     }
 
-    const extension = extensionFor(file);
+    let prepared: File;
+    try { prepared = await prepareContentImage(file); } catch (error) { return NextResponse.json({ message: (error as Error).message }, { status: 400 }); }
+    const extension = ".webp";
     const fileName = `${id}-${Date.now()}${extension}`;
     const nextStoragePath = `team/${fileName}`;
-    const fileBuffer = Buffer.from(await file.arrayBuffer());
+    const fileBuffer = Buffer.from(await prepared.arrayBuffer());
 
     const { error: uploadError } = await supabaseAdmin.storage.from(bucket).upload(nextStoragePath, fileBuffer, {
-      contentType: file.type,
+      contentType: prepared.type,
       upsert: true,
     });
 
