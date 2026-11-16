@@ -2547,6 +2547,14 @@ body .hero-body{
 	margin-top: 60px;
 }
 
+.our-testimonials .section-title .testimonial-sample-note{
+	max-width: 620px;
+	margin: 14px auto 0;
+	font-size: 14px;
+	font-weight: 400;
+	line-height: 1.6;
+}
+
 /************************************/
 /***       15. Our FAQs css       ***/
 /************************************/

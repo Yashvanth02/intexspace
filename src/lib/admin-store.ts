@@ -90,6 +90,7 @@ export type AdminData = {
   menu?: Record<string, boolean>;
   tableRecordIds?: { projects: string[]; gallery: string[]; vlogs: string[] };
   pageContent?: Record<string, Record<string, string>>;
+  pageImageDefaults?: Record<string, Record<string, string>>;
 };
 
 const dataFile = process.env.ADMIN_DATA_FILE || path.join(process.cwd(), "data", "admin-data.json");

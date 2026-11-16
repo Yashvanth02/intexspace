@@ -15,10 +15,11 @@ const types = new Set(["image/jpeg", "image/png", "image/webp", "image/gif", "im
 async function fieldsFor(page: string) {
   if (!pages.has(page)) return null;
   const { data } = await readSiteSnapshot();
-  if (page === "under-construction") return siteImages(page, maintenanceContent(data.pageContent?.[page]).fields);
+  const defaults = data.pageImageDefaults?.[page];
+  if (page === "under-construction") return siteImages(page, maintenanceContent(data.pageContent?.[page]).fields, defaults);
   const legacy = await getLegacyPage(`${page}.html`, true);
   if (!legacy) return null;
-  return siteImages(page, editPageContent(legacy.body, data.pageContent?.[page] ?? {}).fields);
+  return siteImages(page, editPageContent(legacy.body, data.pageContent?.[page] ?? {}).fields, defaults);
 }
 
 export async function GET(request: Request) {
@@ -39,6 +40,7 @@ export async function PUT(request: Request) {
     if (!field) return NextResponse.json({ message: "This image is no longer available. Reload and try again." }, { status: 400 });
     const reset = form.get("reset") === "true";
     let value = field.value;
+    let defaultValue = field.defaultValue;
     const file = form.get("image");
     if (!reset && file instanceof File && file.size) {
       if (!types.has(file.type) || file.size > 10 * 1024 * 1024) return NextResponse.json({ message: "Choose an image under 10 MB." }, { status: 400 });
@@ -54,10 +56,18 @@ export async function PUT(request: Request) {
       const expected = form.get("expected");
       if (typeof expected === "string" && expected !== (data.pageContent?.[page]?.[id] ?? field.original)) throw new Error("This image changed in another session. Reload the page before saving.");
       const pageValues = { ...data.pageContent?.[page] };
-      for (const key of field.keys) { if (reset) delete pageValues[key]; else pageValues[key] = value; }
-      return { ...data, pageContent: { ...data.pageContent, [page]: pageValues } };
+      const defaults = { ...data.pageImageDefaults?.[page] };
+      // Capture the currently published photo once, before its first replacement.
+      for (const key of field.keys) defaults[key] ??= pageValues[key] ?? field.original;
+      defaultValue = defaults[id];
+      if (reset) value = defaultValue;
+      for (const key of field.keys) {
+        if (reset && defaults[key] === field.original) delete pageValues[key];
+        else pageValues[key] = reset ? defaults[key] : value;
+      }
+      return { ...data, pageContent: { ...data.pageContent, [page]: pageValues }, pageImageDefaults: { ...data.pageImageDefaults, [page]: defaults } };
     });
-    return NextResponse.json({ ok: true, value: reset ? field.original : value });
+    return NextResponse.json({ ok: true, value, defaultValue });
   } catch (error) {
     if (uploadedPaths.length) await createSupabaseAdmin().storage.from(getSupabaseStorageBucket()).remove(uploadedPaths).catch(() => undefined);
     const message = error instanceof Error ? error.message : "Could not save content.";

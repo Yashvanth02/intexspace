@@ -7,11 +7,11 @@ export const imagePages = [
   { id: "careers", label: "Careers" }, { id: "vlog", label: "Videos" },
   { id: "contact", label: "Contact" }, { id: "under-construction", label: "Maintenance Page" },
 ];
-export type SiteImage = { id: string; label: string; section: string; original: string; value: string };
+export type SiteImage = { id: string; label: string; section: string; original: string; value: string; defaultValue: string };
 export type ImageSlot = SiteImage & { keys: string[] };
 
 // Keep the old field IDs so previously saved photos continue to render.
-export function siteImages(page: string, fields: ContentField[]): ImageSlot[] {
+export function siteImages(page: string, fields: ContentField[], defaults: Record<string, string> = {}): ImageSlot[] {
   const groups = new Map<string, ImageSlot>();
   for (const field of fields) {
     if (!["image", "background"].includes(field.kind) || !field.original) continue;
@@ -33,10 +33,11 @@ export function siteImages(page: string, fields: ContentField[]): ImageSlot[] {
     if (/^carouselImage\d/.test(field.label)) { section = "Project Slideshow"; label = `Slideshow Photo ${field.label.match(/\d+/)?.[0]}`; }
     if (field.label === "projectImage") { section = "Project Slideshow"; label = "Default Project Photo"; }
     if (page === "under-construction") { section = "Background Slideshow"; label = `Background Photo ${field.id.match(/\d+/)?.[0] || ""}`.trim(); }
-    const key = `${field.kind}:${source.replace(/^\//, "")}:${field.value.replace(/^\//, "")}`;
+    const defaultValue = defaults[field.id] ?? field.value;
+    const key = `${field.kind}:${source.replace(/^\//, "")}:${field.value.replace(/^\//, "")}:${defaultValue.replace(/^\//, "")}`;
     const existing = groups.get(key);
     if (existing) existing.keys.push(field.id);
-    else groups.set(key, { id: field.id, original: field.original, value: field.value, label, section, keys: [field.id] });
+    else groups.set(key, { id: field.id, original: field.original, value: field.value, defaultValue, label, section, keys: [field.id] });
   }
   const order = ["Hero & Banners", "About", "Services", "Clients", "Page Photos", "Project Slideshow", "Background Slideshow", "Branding"];
   return [...groups.values()].sort((a, b) => order.indexOf(a.section) - order.indexOf(b.section));

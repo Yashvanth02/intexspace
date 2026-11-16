@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
+import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -10,6 +11,8 @@ import { load } from "cheerio";
 const validPng = await sharp({ create: { width: 2, height: 2, channels: 4, background: "#478f68" } }).png().toBuffer();
 
 const timestamp = "2026-10-03T00:00:00.000Z";
+const heroId = `${createHash("sha256").update("background\0Hero background\0/images/hero-bg.jpg").digest("hex").slice(0, 20)}-0`;
+const currentHero = "/images/project-cruise-terminal.jpg";
 const project = { id: "live-project", title: "Live Test Project", status: "completed", location: "Chennai", client: "Live Test", category: "airports", year: "2026", summary: "Initial scope", description: "Initial details", imageUrl: "/images/project-cruise-terminal.jpg", updatedAt: timestamp };
 const gallery = { id: "live-gallery", title: "Live gallery", imageUrl: "/images/gallery-1.jpg", alt: "Live gallery", category: "Gallery", uploadedAt: timestamp };
 const vlog = { id: "live-vlog", title: "Live vlog", details: "Initial vlog", youtubeUrl: "https://www.youtube.com/watch?v=Y-x0efG1seA", thumbnailUrl: "/images/gallery-1.jpg", createdAt: timestamp };
@@ -22,6 +25,7 @@ const seed = {
   inquiries: [],
   menu: { about: true, projects: true, ongoing: true, careers: true, gallery: true, vlog: true, team: true, contact: true },
   tableRecordIds: { projects: [project.id], gallery: [gallery.id], vlogs: [vlog.id] },
+  pageContent: { index: { [heroId]: currentHero } },
 };
 const projectRow = (p) => ({ id: p.id, title: p.title, status: p.status, location: p.location, client: p.client, category: p.category, year: p.year, summary: p.summary, description: p.description, image_url: p.imageUrl, updated_at: p.updatedAt });
 let objects;
@@ -184,6 +188,8 @@ try {
   const heroField = homeImages.find((image) => image.label === "Hero Background");
   const serviceImage = homeImages.find((image) => image.label === "Services Photo");
   assert.ok(heroField && serviceImage);
+  assert.equal(heroField.value, currentHero);
+  assert.equal(heroField.defaultValue, currentHero, "an existing customized photo is the default, not the template photo");
   assert.equal(homeImages.filter((image) => image.label === "Services Photo").length, 1, "shared service photos are grouped");
   assert.ok(homeImages.every((image) => !("kind" in image) && !("keys" in image)));
   const imageRequest = (id, reset = false, page = "index", expected) => {
@@ -196,7 +202,9 @@ try {
   assert.equal((await request("/api/admin/site-images", { method: "PUT", body: textAttempt })).status, 400, "non-image content cannot be edited");
   const heroUpload = await request("/api/admin/site-images", imageRequest(heroField.id));
   assert.equal(heroUpload.status, 200);
-  const uploadedHeroUrl = (await heroUpload.json()).value;
+  const heroResult = await heroUpload.json();
+  const uploadedHeroUrl = heroResult.value;
+  assert.equal(heroResult.defaultValue, currentHero);
   const uploadedBytes = await fetch(uploadedHeroUrl);
   assert.equal(uploadedBytes.headers.get("content-type"), "image/webp");
   assert.equal((await sharp(Buffer.from(await uploadedBytes.arrayBuffer())).metadata()).width, 2);
@@ -215,8 +223,31 @@ try {
   const servicesUrl = (await servicesUpload.json()).value;
   const renderedHome = load(await (await request("/")).text());
   assert.ok(renderedHome("img").filter((_index, image) => renderedHome(image).attr("src") === servicesUrl).length >= 2, "shared image changes update every copy");
-  assert.equal((await request("/api/admin/site-images", imageRequest(serviceImage.id, true))).status, 200);
-  assert.equal((await request("/api/admin/site-images", imageRequest(heroField.id, true))).status, 200);
+  const reviewSection = renderedHome(".our-testimonials");
+  assert.ok(reviewSection.find(".testimonial-sample-note").text().includes("not verified client testimonials"));
+  assert.equal(reviewSection.find(".testimonial-author-content p").filter((_index, element) => renderedHome(element).text().includes("Fictional sample")).length, 3);
+  assert.ok(reviewSection.text().includes("Northline Workspaces") && !reviewSection.text().includes("4.9"));
+  assert.equal((await request("/api/admin/site-images", imageRequest(heroField.id, true, "index", "Stale photo"))).status, 409, "stale resets cannot overwrite newer images");
+  failWrites = true;
+  assert.equal((await request("/api/admin/site-images", imageRequest(heroField.id, true))).status, 500);
+  failWrites = false;
+  assert.equal((await (await request("/api/admin/site-images?page=index")).json()).images.find((image) => image.id === heroField.id).value, uploadedHeroUrl, "a failed reset leaves the published image unchanged");
+  const secondHero = await (await request("/api/admin/site-images", imageRequest(heroField.id))).json();
+  assert.equal(secondHero.defaultValue, currentHero, "repeated uploads cannot replace the default");
+  await stopSite();
+  child = startSite();
+  await until(() => serverLogs.includes("Ready in"), "restart for saved defaults");
+  const restartedHero = (await (await request("/api/admin/site-images?page=index")).json()).images.find((image) => image.id === heroField.id);
+  assert.equal(restartedHero.defaultValue, currentHero, "the default survives a server restart");
+  const servicesReset = await request("/api/admin/site-images", imageRequest(serviceImage.id, true));
+  assert.equal(servicesReset.status, 200);
+  assert.equal((await servicesReset.json()).value, serviceImage.value);
+  const heroReset = await request("/api/admin/site-images", imageRequest(heroField.id, true));
+  assert.equal(heroReset.status, 200);
+  assert.equal((await heroReset.json()).value, currentHero);
+  const resetHome = load(await (await request("/")).text());
+  assert.ok(resetHome(".hero").attr("style").includes(currentHero), "the client returns to the previously published image");
+  assert.ok(resetHome("img").filter((_index, image) => resetHome(image).attr("src") === serviceImage.value).length >= 2, "reset restores every copy of a shared image");
   const maintenanceImages = (await (await request("/api/admin/site-images?page=under-construction")).json()).images;
   assert.equal(maintenanceImages.length, 4, "maintenance exposes only slideshow photos");
   assert.equal((await request("/api/admin/site-images", imageRequest(maintenanceImages[0].id, false, "under-construction"))).status, 200);

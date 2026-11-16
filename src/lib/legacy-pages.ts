@@ -5,6 +5,7 @@ import type { AdminData } from "./admin-store";
 import { readSiteSnapshot, publicContentRevision } from "./content-store";
 import { editPageContent } from "./page-content";
 import { projectDetails, projectModalMarkup, runtimeDefaults } from "./runtime-content";
+import { applySampleTestimonials } from "./testimonials";
 
 export type LegacyPage = {
   title: string;
@@ -152,6 +153,7 @@ export async function getLegacyPage(slug: string, originalContent = false): Prom
   let body = injectAdminContent(page.body, normalizedSlug, data);
 
   if (normalizedSlug === "index") {
+    body = applySampleTestimonials(body);
     // The profile PDF is served through a small route so its filename can be
     // changed in /public without requiring another home-page edit.
     body = body.replace(

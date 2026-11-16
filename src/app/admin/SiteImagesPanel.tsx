@@ -39,12 +39,12 @@ export function SiteImagesPanel({ openCollection }: { openCollection: (tab: Coll
     {error && <div role="alert"><p>{error}</p><button className={styles.button} type="button" onClick={() => setRefresh((value) => value + 1)}>Try Again</button></div>}
     {!loading && !error && !images.length && <p>No page images.</p>}
     {sections.map((section) => <section className={styles.imageSection} key={section}>
-      <h2>{section}</h2><div className={styles.imageGrid}>{images.filter((image) => image.section === section).map((image) => <ImageEditor key={`${page}:${image.id}`} page={page} image={image} busy={busy} setBusy={setBusy} onSaved={(value) => setImages((current) => current.map((item) => item.id === image.id ? { ...item, value } : item))} />)}</div>
+      <h2>{section}</h2><div className={styles.imageGrid}>{images.filter((image) => image.section === section).map((image) => <ImageEditor key={`${page}:${image.id}`} page={page} image={image} busy={busy} setBusy={setBusy} onSaved={(value, defaultValue) => setImages((current) => current.map((item) => item.id === image.id ? { ...item, value, defaultValue } : item))} />)}</div>
     </section>)}
   </div>;
 }
 
-function ImageEditor({ page, image, busy, setBusy, onSaved }: { page: string; image: SiteImage; busy: boolean; setBusy: (value: boolean) => void; onSaved: (value: string) => void }) {
+function ImageEditor({ page, image, busy, setBusy, onSaved }: { page: string; image: SiteImage; busy: boolean; setBusy: (value: boolean) => void; onSaved: (value: string, defaultValue: string) => void }) {
   const input = useRef<HTMLInputElement>(null);
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState("");
@@ -57,14 +57,14 @@ function ImageEditor({ page, image, busy, setBusy, onSaved }: { page: string; im
   }, [file]);
   async function save(reset = false) {
     if (!reset && !file) return;
-    setBusy(true); setFailed(false); setMessage("Saving...");
+    setBusy(true); setFailed(false); setMessage(reset ? "Restoring default..." : "Saving...");
     try {
       const body = new FormData(); body.set("page", page); body.set("id", image.id); body.set("expected", image.value);
       if (reset) body.set("reset", "true"); else if (file) body.set("image", file);
       const response = await fetch("/api/admin/site-images", { method: "PUT", body });
       const result = await response.json(); if (!response.ok) throw new Error(result.message || "Unable to save this image.");
-      onSaved(result.value); setFile(null); if (input.current) input.current.value = "";
-      setMessage("Image saved"); publishContentChange();
+      onSaved(result.value, result.defaultValue); setFile(null); if (input.current) input.current.value = "";
+      setMessage(reset ? "Default image restored" : "Image saved"); publishContentChange();
     } catch (err) { setFailed(true); setMessage(err instanceof Error ? err.message : "Unable to save this image."); }
     finally { setBusy(false); }
   }
@@ -80,7 +80,8 @@ function ImageEditor({ page, image, busy, setBusy, onSaved }: { page: string; im
       <div className={styles.imageActions}>
         <button className={styles.button} disabled={busy} type="button" onClick={() => input.current?.click()}>{file ? "Choose Another" : "Change Image"}</button>
         {file && <button className={styles.button} disabled={busy} type="button" onClick={() => void save()}>Save Image</button>}
-        {file ? <button className={styles.imageReset} disabled={busy} type="button" onClick={() => { setFile(null); setMessage(""); if (input.current) input.current.value = ""; }}>Cancel</button> : image.value !== image.original && <button className={styles.imageReset} disabled={busy} type="button" onClick={() => void save(true)}>Use Original</button>}
+        {file && <button className={styles.imageReset} disabled={busy} type="button" onClick={() => { setFile(null); setMessage(""); if (input.current) input.current.value = ""; }}>Cancel</button>}
+        <button className={styles.imageReset} disabled={busy || (!file && image.value === image.defaultValue)} type="button" aria-label={`Reset ${image.label} to Default`} onClick={() => void save(true)}>Reset to Default</button>
       </div>
       {message && <p className={failed ? styles.imageError : styles.imageStatus} role={failed ? "alert" : "status"}>{message}</p>}
     </div>
