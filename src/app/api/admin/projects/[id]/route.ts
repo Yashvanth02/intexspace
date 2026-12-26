@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { isAdminAuthenticated } from "@/lib/admin-auth";
 import { normalizeProjectStatus, nowIso, type Project, updateAdminData } from "@/lib/admin-store";
 import { uploadImageToStorage } from "@/lib/image-upload";
-import { createSupabaseAdmin } from "@/lib/supabase-server";
+import { createSupabaseAdmin, getSupabaseStorageBucket } from "@/lib/supabase-server";
 import { readContentData } from "@/lib/content-store";
 
 type RouteParams = {
@@ -16,6 +16,9 @@ export async function PUT(request: Request, { params }: RouteParams) {
 
   const { id } = await params;
   const updatedAt = nowIso();
+  const current = await readContentData();
+  const existing = current.projects.find((project) => project.id === id);
+  if (!existing) return NextResponse.json({ message: "Project not found." }, { status: 404 });
   const contentType = request.headers.get("content-type") || "";
 
   let patch: Partial<Project> = {};
@@ -53,6 +56,16 @@ export async function PUT(request: Request, { params }: RouteParams) {
       }
 
       if (allFiles.length > 0) {
+        const supabaseAdmin = createSupabaseAdmin();
+        const { data: previousImages, error: previousImagesError } = await supabaseAdmin
+          .from("gallery")
+          .select("id, storage_path")
+          .eq("alt", existing.title);
+
+        if (previousImagesError) {
+          return NextResponse.json({ message: previousImagesError.message || "Failed to load existing project images." }, { status: 500 });
+        }
+
         const [featuredFile, ...extraFiles] = allFiles;
         const uploaded = await uploadImageToStorage(featuredFile, "projects", title);
         patch.imageUrl = uploaded.imageUrl;
@@ -73,7 +86,6 @@ export async function PUT(request: Request, { params }: RouteParams) {
         );
 
         if (galleryItems.length > 0) {
-          const supabaseAdmin = createSupabaseAdmin();
           const { error: galleryError } = await supabaseAdmin.from("gallery").insert(
             galleryItems.map((item) => ({
               id: item.id,
@@ -89,12 +101,32 @@ export async function PUT(request: Request, { params }: RouteParams) {
           if (galleryError) {
             return NextResponse.json({ message: galleryError.message || "Failed to save gallery metadata." }, { status: 500 });
           }
-
-          await updateAdminData((current) => ({
-            ...current,
-            gallery: [...galleryItems, ...current.gallery],
-          }));
         }
+
+        const previousIds = (previousImages ?? []).map((image) => image.id);
+        const previousStoragePaths = (previousImages ?? [])
+          .map((image) => image.storage_path)
+          .filter((storagePath): storagePath is string => Boolean(storagePath));
+        if (previousStoragePaths.length > 0) {
+          const { error: storageError } = await supabaseAdmin.storage
+            .from(getSupabaseStorageBucket())
+            .remove(previousStoragePaths);
+          if (storageError) {
+            return NextResponse.json({ message: storageError.message || "Failed to remove replaced project images." }, { status: 500 });
+          }
+        }
+        if (previousIds.length > 0) {
+          const { error: deleteError } = await supabaseAdmin.from("gallery").delete().in("id", previousIds);
+          if (deleteError) {
+            return NextResponse.json({ message: deleteError.message || "Failed to remove replaced project image records." }, { status: 500 });
+          }
+        }
+
+        const previousIdSet = new Set(previousIds);
+        await updateAdminData((data) => ({
+          ...data,
+          gallery: [...galleryItems, ...data.gallery.filter((image) => !previousIdSet.has(image.id))],
+        }));
       }
     } catch (error) {
       return NextResponse.json({ message: (error as Error).message }, { status: 400 });
@@ -106,9 +138,6 @@ export async function PUT(request: Request, { params }: RouteParams) {
     }
   }
 
-  const current = await readContentData();
-  const existing = current.projects.find((project) => project.id === id);
-  if (!existing) return NextResponse.json({ message: "Project not found." }, { status: 404 });
   const project = { ...existing, ...patch, id: existing.id, updatedAt };
   const supabaseAdmin = createSupabaseAdmin();
   const { error: projectError } = await supabaseAdmin.from("projects").upsert(

@@ -255,18 +255,19 @@ export async function getLegacyPage(slug: string, originalContent = false): Prom
       let sections = body.slice(sectionStart, footerStart);
       sections = truncateProjectsAfterMaritime(sections).replace(/href="contact\.html"/g, 'href="#project-details" data-project-trigger');
 
-      const completedProjects = data.projects.filter((p) => p.status === "completed");
+      const projectsForPage = data.projects;
+      sections = renderProjectCategorySections(sections, { ...data, projects: projectsForPage });
 
-      sections = renderProjectCategorySections(sections, { ...data, projects: completedProjects });
-
-      // Render admin-managed projects as server-side HTML so they appear without client scripts
-      const adminProjectsSection = renderCompletedProjectSection({ ...data, projects: completedProjects });
+      const additionalProjects = renderAdditionalProjectSection({
+        ...data,
+        projects: projectsForPage.filter((project) => !categoryToSectionId(project.category || "")),
+      });
 
       body = `${pageStart}
         <main class="intex-projects-page">
           <div class="container">
             ${sections}
-            ${adminProjectsSection}
+            ${additionalProjects}
           </div>
         </main>
         ${body.slice(footerStart)}`;
@@ -279,11 +280,9 @@ export async function getLegacyPage(slug: string, originalContent = false): Prom
       const ongoingEnd = body.indexOf('</section>', ongoingStart);
       if (ongoingEnd !== -1) {
         const adminOngoingSection = data.menu?.ongoing === false ? "" : renderOngoingProjectSection(data);
-        if (adminOngoingSection) {
-          body = body.slice(0, ongoingEnd + '</section>'.length) +
-            '\n            ' + adminOngoingSection +
-            body.slice(ongoingEnd + '</section>'.length);
-        }
+        body = body.slice(0, ongoingStart) +
+          adminOngoingSection +
+          body.slice(ongoingEnd + '</section>'.length);
       }
     }
   }
@@ -369,10 +368,8 @@ export async function getLegacyPage(slug: string, originalContent = false): Prom
     body = syncProjectImagesInHtml(body, data.projects, data.gallery || []);
   }
 
-  // The Projects page reconstructs its content from an imported document and
-  // consequently drops its original ticker. Render one shared, route-safe
-  // version on both requested pages directly below their page headers.
-  if (normalizedSlug === "about" || normalizedSlug === "projects") {
+  // These pages share one route-safe ticker directly below their page headers.
+  if (normalizedSlug === "about" || normalizedSlug === "projects" || normalizedSlug === "ongoing") {
     body = body.replace(
       /\s*<!-- Scrolling Ticker Section Start -->[\s\S]*?<!-- Scrolling Ticker Section End -->/,
       "",
@@ -476,6 +473,10 @@ function renderProjectCategorySections(html: string, data: AdminData) {
     const grid = section.find(".project-carousel-wrap, .row.intex-project-grid").first();
     if (!id || !grid.length) return;
     const projects = data.projects.filter((project) => categoryToSectionId(project.category || "") === id);
+    if (projects.length === 0) {
+      section.remove();
+      return;
+    }
     grid.html(projects.map((project) => {
       const images = projectImageUrls(project, data.gallery);
       const title = escapeHtml(project.title || project.client || "Intexspace Project");
@@ -608,23 +609,22 @@ function projectImageUrls(project: AdminData["projects"][number], gallery: Admin
   return [...new Set([project.imageUrl, ...matchedUrls].filter(Boolean))];
 }
 
-function renderCompletedProjectSection(data: AdminData) {
-  const completedProjects = data.projects.filter((p) => p.status === "completed");
-  if (data.menu?.projects === false || completedProjects.length === 0) {
+function renderAdditionalProjectSection(data: AdminData) {
+  if (data.menu?.projects === false || data.projects.length === 0) {
     return "";
   }
 
-  return `<section class="intex-project-section" id="completed">
+  return `<section class="intex-project-section" id="additional-projects">
     <div class="row section-row align-items-center">
       <div class="col-xl-8">
         <div class="section-title">
-          <h3>Completed Projects</h3>
+          <h3>Projects</h3>
           <h2>Projects delivered by the Intexspace team.</h2>
         </div>
       </div>
     </div>
     <div class="row intex-project-grid">
-      ${completedProjects.map((project) => {
+      ${data.projects.map((project) => {
         const image = projectImageUrls(project, data.gallery)[0] || "/images/project-overview-image.jpg";
         const title = escapeHtml(project.title || project.client || "Intexspace Project");
         const category = escapeHtml(project.category || "Completed Project");
@@ -632,7 +632,7 @@ function renderCompletedProjectSection(data: AdminData) {
         const year = escapeHtml(project.year || "");
 
         return `<div class="col-xl-4 col-md-6">
-          <article class="project-item admin-completed-project" data-project-images="${escapeHtml(JSON.stringify(projectImageUrls(project, data.gallery)))}" data-project-description="${escapeHtml(project.description || project.summary || "")}">
+          <article class="project-item admin-project-card" data-project-images="${escapeHtml(JSON.stringify(projectImageUrls(project, data.gallery)))}" data-project-description="${escapeHtml(project.description || project.summary || "")}">
             <div class="project-item-image">
               <a href="#project-details" data-project-trigger aria-label="View details for ${title}">
                 <figure class="image-anime"><img src="${escapeHtml(image)}" alt="${title}"></figure>

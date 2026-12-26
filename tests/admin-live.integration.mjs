@@ -79,12 +79,16 @@ const fixture = createServer(async (request, response) => {
   if (url.pathname.startsWith("/rest/v1/")) {
     const table = url.pathname.split("/").at(-1);
     if (!tables[table]) return json(404, { message: "Table not found" });
+    const filters = [...url.searchParams.entries()].filter(([, value]) => value.startsWith("eq."));
     const id = url.searchParams.get("id")?.replace(/^eq\./, "");
     if (request.method === "GET") {
-      const rows = id ? tables[table].filter((row) => row.id === id) : tables[table];
+      const rows = tables[table].filter((row) => filters.every(([key, value]) => String(row[key] ?? "") === value.slice(3)));
       return json(200, request.headers.accept?.includes("vnd.pgrst.object") ? rows[0] ?? null : rows);
     }
-    if (request.method === "DELETE") tables[table] = tables[table].filter((row) => row.id !== id);
+    if (request.method === "DELETE") {
+      const ids = url.searchParams.get("id")?.match(/^in\.\((.*)\)$/)?.[1].split(",") ?? (id ? [id] : []);
+      tables[table] = tables[table].filter((row) => !ids.includes(row.id));
+    }
     else if (request.method === "PATCH") tables[table] = tables[table].map((row) => row.id === id ? { ...row, ...body } : row);
     else if (request.method === "POST") {
       for (const row of Array.isArray(body) ? body : [body]) {
@@ -262,9 +266,22 @@ try {
   assert.equal(publicStream.events.at(-1).revision, publicRevision, "private inquiries do not refresh public pages");
   assert.deepEqual(Object.keys(publicStream.events.at(-1)).sort(), ["maintenanceEnabled", "revision"]);
   const updates = publicStream.events.length;
-  assert.equal((await request("/api/admin/projects/live-project", mutation("PUT", { title: "Updated Live Project", summary: "Updated scope" }))).status, 200);
+  assert.equal((await request("/api/admin/projects/live-project", mutation("PUT", { title: "Updated Live Project", summary: "Updated scope", status: "ongoing" }))).status, 200);
   await until(() => publicStream.events.length > updates, "public project notification");
-  assert.ok((await (await request("/projects.html")).text()).includes("Updated Live Project"));
+  const projectsPage = await (await request("/projects.html")).text();
+  assert.ok(projectsPage.includes("Updated Live Project"), "ongoing projects remain visible on Projects");
+  const projectsDom = load(projectsPage);
+  assert.equal(
+    projectsDom(".project-item h2").filter((_index, heading) => projectsDom(heading).text().trim() === "Updated Live Project").length,
+    1,
+    "categorized projects render once",
+  );
+  const ongoingPage = await (await request("/ongoing.html")).text();
+  const pageHeaderEnd = ongoingPage.indexOf("<!-- Page Header Section End -->");
+  const tickerStart = ongoingPage.indexOf("<!-- Scrolling Ticker Section Start -->");
+  assert.ok(pageHeaderEnd >= 0 && tickerStart > pageHeaderEnd, "Ongoing includes the shared ticker below its page header");
+  assert.ok(ongoingPage.includes("Updated Live Project"), "Ongoing shows current ongoing project data");
+  assert.equal((ongoingPage.match(/class="[^"]*intex-project-section/g) || []).length, 1, "Ongoing replaces the template project list");
   assert.equal((await state()).projects.find((row) => row.id === "live-project").summary, "Updated scope");
   assert.equal((await request("/api/admin/gallery/live-gallery", mutation("PUT", { title: "Updated gallery", alt: "Updated image", category: "Gallery" }))).status, 200);
   assert.ok((await (await request("/gallery.html")).text()).includes('alt="Updated image"'));
@@ -291,6 +308,22 @@ try {
   assert.equal(uploadedData.gallery.length, 3, "upload response retains imports without duplicate SQL records");
   const uploadId = uploadedData.gallery.find((row) => row.title === "fixture.png").id;
   assert.equal((await request(`/api/admin/gallery/${uploadId}`, { method: "DELETE" })).status, 200);
+  const projectImages = () => {
+    const form = new FormData();
+    form.set("title", "Updated Live Project");
+    form.set("status", "ongoing");
+    form.set("category", "Airports");
+    form.append("images", imageFile());
+    form.append("images", imageFile());
+    form.append("images", imageFile());
+    return form;
+  };
+  assert.equal((await request("/api/admin/projects/live-project", { method: "PUT", body: projectImages() })).status, 200);
+  const projectGalleryCount = (await state()).gallery.length;
+  assert.equal(projectGalleryCount, 4, "project extras are added to the gallery");
+  assert.equal((await request("/api/admin/projects/live-project", { method: "PUT", body: projectImages() })).status, 200);
+  assert.equal((await state()).gallery.length, projectGalleryCount, "replacing project images removes the prior gallery set");
+  assert.equal(tables.gallery.filter((image) => image.alt === "Updated Live Project").length, 2);
   const member = new FormData(); member.set("name", "Edited Team Member"); member.set("designation", "Architect"); member.set("photo", imageFile());
   assert.equal((await request("/api/admin/team/live-team", { method: "PUT", body: member })).status, 200);
   assert.ok((await (await request("/team.html")).text()).includes("Edited Team Member"));
@@ -350,7 +383,7 @@ try {
   const emptyProjectsHtml = await (await request("/projects.html")).text();
   assert.ok(!emptyProjectsHtml.includes("Edited imported bank") && !emptyProjectsHtml.includes("Dena Bank | Gujarat | 2017-18"), "deleted imported projects cannot return from the template");
   assert.equal((await request("/api/admin/gallery/live-gallery", { method: "DELETE" })).status, 200);
-  assert.equal((await state()).gallery.length, 1);
+  assert.equal((await state()).gallery.length, 3, "project gallery images remain independently published after project deletion");
   for (const stream of streams) await stream.close();
   console.log("PASS: auth, validation, maintenance gating, all content modules, live events, direct database edits/deletes, concurrent saves, failure handling, private inquiries, and imported content preservation.");
   if (process.argv.includes("--serve")) {
